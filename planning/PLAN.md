@@ -454,3 +454,100 @@ The container is designed to deploy to AWS App Runner, Render, or any container 
 - Portfolio visualization: heatmap renders with correct colors, P&L chart has data points
 - AI chat (mocked): send a message, receive a response, trade execution appears inline
 - SSE resilience: disconnect and verify reconnection
+
+---
+
+## 13. Review: Questions, Clarifications & Simplifications
+
+*Reviewed 2026-12-01 against the plan and the existing code in `backend/app/market/`. Sections 1–12 are unchanged. Each item ends with a recommendation; items marked **[Decide]** should be settled before building starts.*
+
+### 13.1 Conflicts with the code or environment
+
+1. **The free Massive tier won't work as described (§6). [Decide]** `MassiveDataSource` uses the full-market snapshot endpoint, which [Massive's docs](https://massive.com/docs/rest/stocks/snapshots/full-market-snapshot.md) list as not included in Stocks Basic (free). `_poll_once()` logs failures and continues, so a free key would probably give an app with no prices and no visible error. → State that a paid plan is required, and correct the 15-second free-tier guidance.
+2. **There is no data source for "daily change %" (§10).** `PriceUpdate.change_percent` is the change since the previous *tick*, and the simulator has no daily open. → Show "change since session start", using a baseline price held by the backend so it survives page reloads. Alternatively, use the first price the browser sees, which is simpler but resets on reload.
+3. **SSE payload differs from §6.** The plan implies one event per ticker; the code sends one event holding a dict of all tickers: `{"AAPL": {...}, ...}`, with Unix-seconds timestamps. → Document the implemented shape. The frontend needs it.
+4. **`.gitignore` will cause problems (§4).** Confirmed with `git check-ignore`: `lib/` **is** ignored, so `frontend/lib/` or `frontend/src/lib/` would silently never be committed. Not ignored: `db/finally.db`, `node_modules/`, `.next/`, `frontend/out/`. → Fix first. Use `/lib/` or remove that line, and add the missing entries plus `db/*.db*`.
+5. **`backend/db/` is outside the Python package (§4).** Existing code is in `backend/app/`, and the wheel packages only `app`. Two `db/` directories are also confusing. → Use `backend/app/db/` for code and keep top-level `db/` for runtime data.
+6. **Node 20 is end-of-life (§11)** as of [30 April 2026](https://nodejs.org/en/about/eol). → Use Node 24 LTS, and `npm ci` rather than `npm install` for reproducible builds.
+7. **Nothing loads `.env` outside Docker (§5).** The code reads `os.environ`, and there is no dotenv dependency. → Standardise local dev on `uv run --env-file ../.env ...`.
+8. **`.env.example` is promised (§4, README) but missing.** `docker run --env-file .env` also fails if `.env` is absent. → Create the example file, and have start scripts copy it if needed.
+
+### 13.2 Product decisions
+
+1. **Removing a watched ticker that is still held. [Decide]** `remove_ticker()` also clears its cached price, so the position could not be valued or sold. §6 says "watched tickers" only. → Track the **union of watchlist and held tickers**, and stop tracking only when a ticker is in neither. Apply this at startup too.
+2. **Prices reset on restart; positions don't. [Decide]** The simulator always starts from seed prices, so a restart makes P&L jump. Tickers without a seed get a new random $50–300 price on each restart. → Accept and document it, or persist last prices. Accepting is simpler, but the second case can be dramatic; a deterministic price derived from the ticker name would fix that one cheaply.
+3. **Which tickers are valid? [Decide]** The simulator accepts anything: adding `aapl` and `NOTREAL` gave both live prices, with `aapl` separate from `AAPL`. → Uppercase and trim at the API boundary and require `^[A-Z][A-Z.]{0,9}$`; accept unknown symbols in simulator mode. Say what happens for unknown symbols with Massive.
+4. **Trading an unwatched ticker.** It may have no price. → Add it to the watchlist automatically, then trade. With Massive, the price appears only on the next poll (up to 15s), so return 409 "price not available yet".
+5. **Order of LLM actions (§9).** "Add PYPL and buy 5" needs the watchlist change first, with a price available. → Apply watchlist changes, then trades in order. Failures are independent: report each and continue.
+6. **The LLM can't report trade failures as described (§9). [Decide]** Its message is written *before* trades run, so it may say "Done, bought 10" when the trade failed. → Don't make a second LLM call. Return per-action results, render them inline as the source of truth, and include them in later conversation history.
+7. **Prompt-injection and ambiguity limits.** Auto-execution is fine for fake money, but "should I buy X?" should not trade. → Tell the model to trade only on an explicit request or agreement.
+8. **Is there a reset?** There is no way back to $10k except deleting the volume. → Out of scope for v1; document `docker volume rm finally-data`.
+
+### 13.3 Contracts to specify
+
+The frontend, backend and test agents work in parallel, so these gaps will produce mismatches.
+
+1. **Response bodies are undefined (§8).** At minimum, fix these shapes:
+
+   ```text
+   GET  /api/portfolio          {cash, total_value, unrealized_pnl,
+                                 positions: [{ticker, quantity, avg_cost, current_price,
+                                              market_value, unrealized_pnl, pnl_percent}]}
+   POST /api/portfolio/trade    {ticker, side, quantity, price, executed_at, cash}
+   GET  /api/portfolio/history  [{recorded_at, total_value}]          oldest first
+   GET  /api/watchlist          [{ticker, price|null}]
+   POST /api/watchlist          201 {ticker}                          existing ticker: 200
+   DELETE /api/watchlist/{t}    204                                   not found: 404
+   POST /api/chat  {message} -> {message, actions: [{type, ..., status: "ok"|"error", error?}]}
+   Errors                       {"detail": "..."}                     FastAPI default
+   ```
+
+2. **No way to load chat history.** Messages are stored but there is no `GET /api/chat`, so a reload empties the panel. → Add it, or state that the panel starts empty.
+3. **Trade rules.** Specify quantity > 0 and finite; average cost = weighted on buys, unchanged on sells; delete the row when quantity falls within a small tolerance of zero; no shorting or margin; 400 for business-rule failures, 422 for malformed input.
+4. **Atomicity.** Cash, position and trade rows must be updated in one SQLite transaction, with checks inside it, so concurrent manual and AI trades can't overspend.
+5. **Valuing a position with no price** (Massive startup, failed poll). → Use `avg_cost` as a fallback so the portfolio total doesn't collapse.
+6. **History size.** "Recent history" needs a number (suggest the last 20 messages). Snapshots every 30s are 2,880 rows per day and grow forever. → Limit `/history` to the last 24h and delete older rows.
+7. **LLM failure handling.** Specify timeout (e.g. 30s), missing key, and invalid JSON. → Return 502 with a readable `detail`; run no actions. The app should still start without a key, even though §5 says it is required.
+8. **LLM concurrency and provider.** The skill uses synchronous `completion()`, which blocks SSE if called in an `async def` route. → Use a plain `def` route or `acompletion()`. Also, `provider.order` expresses a preference; if Cerebras is mandatory, set `allow_fallbacks: false`.
+9. **`LLM_MOCK` behaviour is undefined (§9).** E2E tests need exact triggers. → e.g. `buy 1 AAPL` trades, `add PYPL` updates the watchlist, `fail` triggers a failed trade, anything else returns fixed text.
+10. **SSE details.** Emit a heartbeat comment (~15s) so idle connections stay open. Define the status dot: green = `onopen`, yellow = `CONNECTING`, red = `CLOSED`. A native `EventSource` usually retries, so red will be rare; define a timeout if it must mean "backend down".
+11. **P&L baseline and database path.** State whether P&L is unrealized only or measured from $10,000. Make the DB path configurable, since `/app/db` exists only in Docker.
+12. **Static serving.** API routes must be registered before the `/` static mount. A development workflow is also missing: `output: 'export'` gives no production rewrites, so say how `next dev` reaches FastAPI (dev-only rewrite).
+
+### 13.4 Small issues in the finished market code
+
+Not plan problems, but the plan relies on this code.
+
+- **Race:** removing a ticker during a Massive poll lets the in-flight result put it back in the cache.
+- **Removal isn't signalled:** `PriceCache.remove()` doesn't bump `version`; if no later price update occurs (e.g. the last ticker is removed), clients keep showing stale data.
+- **Inconsistent normalisation:** Massive uppercases in `add_ticker()`; the simulator doesn't.
+- **Duplicate routes:** `stream.py` uses a module-level router, so calling `create_stream_router()` twice registers the route twice on it. Create the router inside the function.
+- **Flash:** about 20% of simulator ticks are flat after rounding (200k samples), so the frontend should flash only on `direction != "flat"`.
+
+### 13.5 Opportunities to simplify
+
+Roughly in order of value.
+
+| Simplification | Benefit | Cost |
+|---|---|---|
+| Use **one charting library** for all line charts; Recharts also has a treemap (it is SVG, so correct "canvas-based" in §10) | One dependency covers all four visuals | Less trading-specific than Lightweight Charts |
+| Draw sparklines as a plain SVG `<polyline>` | No 10+ chart instances re-rendering at 2Hz | A small component |
+| Initialise the DB at **startup** only, with `CREATE TABLE IF NOT EXISTS`; drop "or first request" | One code path, no first-request race | None |
+| Drop `docker-compose.yml`; keep the start/stop scripts | Removes a duplicate launch path | Minor |
+| Drop `user_id` **or** UUID keys: use `(user_id, ticker)` as natural keys and integer ids for logs | Smaller schema; removing `user_id` is simplest | Multi-user would later need a migration |
+| Store cash as a single row and skip `users_profile` | Fewer concepts if `user_id` goes | Same as above |
+| Compute live P&L in the browser from SSE prices plus positions; refetch only after trades and chat | No portfolio polling | Formula exists on both sides |
+| Start with one LLM-mock E2E happy path, then add the other scenarios | Fast feedback | Less coverage initially |
+| Make SSE disconnect, treemap colour assertions and Windows scripts stretch goals | Cuts flaky or hard-to-verify work | Smaller v1 |
+| Remove the Terraform/App Runner paragraph | Off the core path; local SQLite would not persist there | None |
+
+### 13.6 Suggested build order
+
+1. Fix `.gitignore`, add `.env.example`, settle the **[Decide]** items and the §13.3 contracts.
+2. Database and portfolio/watchlist API, with unit tests.
+3. FastAPI app wiring: lifespan, market source, SSE, snapshots, health check.
+4. Frontend: watchlist with streaming → trading and positions → charts.
+5. Chat backend with mock mode, then live LLM, then chat panel.
+6. Docker, scripts, then E2E tests.
+
+Validate each step before starting the next.

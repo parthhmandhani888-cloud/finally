@@ -1,62 +1,49 @@
-# FinAlly — AI Trading Workstation
+# FinAlly: AI Trading Workstation
 
-A visually stunning AI-powered trading workstation that streams live market data, simulates portfolio trading, and integrates an LLM chat assistant that can analyze positions and execute trades via natural language.
+FinAlly (Finance Ally) is a Bloomberg-style trading terminal with an AI copilot: live prices, a simulated $10,000 portfolio, and a chat assistant that can analyze positions and place trades. It is built by coding agents as the capstone of an agentic AI coding course.
 
-Built entirely by coding agents as a capstone project for an agentic AI coding course.
+## Status
 
-## Features
+🚧 In progress. The market data backend is complete; everything else is still to be built.
 
-- **Live price streaming** via SSE with green/red flash animations
-- **Simulated portfolio** — $10k virtual cash, market orders, instant fills
-- **Portfolio visualizations** — heatmap (treemap), P&L chart, positions table
-- **AI chat assistant** — analyzes holdings, suggests and auto-executes trades
-- **Watchlist management** — track tickers manually or via AI
-- **Dark terminal aesthetic** — Bloomberg-inspired, data-dense layout
+| Component | Status |
+|---|---|
+| Market data (simulator, Massive client, price cache, SSE router) | ✅ Done |
+| FastAPI app, database, portfolio and watchlist API | Planned |
+| AI chat (LiteLLM → OpenRouter/Cerebras) | Planned |
+| Next.js frontend | Planned |
+| Docker, start/stop scripts, E2E tests | Planned |
 
-## Architecture
+## Try it
 
-Single Docker container serving everything on port 8000:
-
-- **Frontend**: Next.js (static export) with TypeScript and Tailwind CSS
-- **Backend**: FastAPI (Python/uv) with SSE streaming
-- **Database**: SQLite with lazy initialization
-- **AI**: LiteLLM → OpenRouter (Cerebras inference) with structured outputs
-- **Market data**: Built-in GBM simulator (default) or Massive API (optional)
-
-## Quick Start
+Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
 
 ```bash
-# Clone and configure
-cp .env.example .env
-# Add your OPENROUTER_API_KEY to .env
-
-# Run with Docker
-docker build -t finally .
-docker run -v finally-data:/app/db -p 8000:8000 --env-file .env finally
-
-# Open http://localhost:8000
+cd backend
+uv sync --extra dev
+uv run market_data_demo.py     # live simulated prices in the terminal
+uv run --extra dev pytest      # run the tests
 ```
 
-## Environment Variables
+No API keys are needed for either command.
 
-| Variable | Required | Description |
-|---|---|---|
-| `OPENROUTER_API_KEY` | Yes | OpenRouter API key for AI chat |
-| `MASSIVE_API_KEY` | No | Massive (Polygon.io) key for real market data; omit to use simulator |
-| `LLM_MOCK` | No | Set `true` for deterministic mock LLM responses (testing) |
+## Planned architecture
 
-## Project Structure
+One Docker container on port 8000: FastAPI serves the REST API, the SSE price stream, and a static Next.js frontend, with data stored in SQLite.
+
+## Project structure
 
 ```
-finally/
-├── frontend/    # Next.js static export
-├── backend/     # FastAPI uv project
-├── planning/    # Project documentation and agent contracts
-├── test/        # Playwright E2E tests
-├── db/          # SQLite volume mount (runtime)
-└── scripts/     # Start/stop helpers
+backend/     FastAPI uv project (market data in app/market/)
+planning/    Specification and agent docs
 ```
+
+## Documentation
+
+- [planning/PLAN.md](planning/PLAN.md): full specification
+- [planning/MARKET_DATA_SUMMARY.md](planning/MARKET_DATA_SUMMARY.md): market data design
+- [backend/CLAUDE.md](backend/CLAUDE.md): backend developer guide
 
 ## License
 
-See [LICENSE](LICENSE).
+[MIT](LICENSE)
