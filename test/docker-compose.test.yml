@@ -1,0 +1,34 @@
+# Run from repo root: docker compose -f test/docker-compose.test.yml up --build --abort-on-container-exit --exit-code-from playwright
+services:
+  # Not named 'app': .app is an HSTS-preloaded TLD, so Chrome forces https://app.
+  web:
+    build:
+      context: ..
+      dockerfile: Dockerfile
+    environment:
+      LLM_MOCK: "true"
+      OPENROUTER_API_KEY: ""
+      MASSIVE_API_KEY: ""
+    # No volume: every run starts with a fresh, seeded database.
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/health')"]
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  playwright:
+    image: mcr.microsoft.com/playwright:v1.65.2-jammy
+    depends_on:
+      web:
+        condition: service_healthy
+    working_dir: /e2e
+    environment:
+      BASE_URL: http://web:8000
+      CI: "true"
+    volumes:
+      - .:/e2e
+      - e2e-node-modules:/e2e/node_modules
+    command: sh -c "npm ci && npx playwright test"
+
+volumes:
+  e2e-node-modules:

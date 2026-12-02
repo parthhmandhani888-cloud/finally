@@ -20,9 +20,8 @@ class MassiveDataSource(MarketDataSource):
     Polls GET /v2/snapshot/locale/us/markets/stocks/tickers for all watched
     tickers in a single API call, then writes results to the PriceCache.
 
-    Rate limits:
-      - Free tier: 5 req/min → poll every 15s (default)
-      - Paid tiers: higher limits → poll every 2-5s
+    Requires a paid Massive plan: the full-market snapshot endpoint is not
+    available on the free (Stocks Basic) tier. Default poll interval is 15s.
     """
 
     def __init__(
@@ -97,6 +96,8 @@ class MassiveDataSource(MarketDataSource):
             snapshots = await asyncio.to_thread(self._fetch_snapshots)
             processed = 0
             for snap in snapshots:
+                if snap.ticker not in self._tickers:
+                    continue  # Removed while the request was in flight
                 try:
                     price = snap.last_trade.price
                     # Massive timestamps are Unix milliseconds → convert to seconds

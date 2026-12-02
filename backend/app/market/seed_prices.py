@@ -1,5 +1,7 @@
 """Seed prices and per-ticker parameters for the market simulator."""
 
+import zlib
+
 # Realistic starting prices for the default watchlist (as of project creation)
 SEED_PRICES: dict[str, float] = {
     "AAPL": 190.00,
@@ -45,3 +47,8 @@ INTRA_TECH_CORR = 0.6  # Tech stocks move together
 INTRA_FINANCE_CORR = 0.5  # Finance stocks move together
 CROSS_GROUP_CORR = 0.3  # Between sectors / unknown tickers
 TSLA_CORR = 0.3  # TSLA does its own thing
+
+
+def seed_price(ticker: str) -> float:
+    """Starting price for a ticker: known seed, else deterministic $50-$300 from its name."""
+    return SEED_PRICES.get(ticker, 50 + (zlib.crc32(ticker.encode()) % 25000) / 100)

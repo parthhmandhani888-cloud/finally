@@ -199,3 +199,16 @@ class TestMassiveDataSource:
         assert cache.get_price("AAPL") == 190.50
 
         await source.stop()
+
+
+@pytest.mark.asyncio
+async def test_poll_ignores_ticker_removed_in_flight():
+    """A snapshot for a ticker removed during the poll is not cached."""
+    cache = PriceCache()
+    source = MassiveDataSource(api_key="k", price_cache=cache, poll_interval=60.0)
+    source._tickers = ["AAPL"]
+    source._client = MagicMock()
+    snaps = [_make_snapshot("AAPL", 190.0, 1707580800000), _make_snapshot("GOOGL", 175.0, 1707580800000)]
+    with patch.object(source, "_fetch_snapshots", return_value=snaps):
+        await source._poll_once()
+    assert "GOOGL" not in cache

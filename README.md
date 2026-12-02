@@ -2,47 +2,58 @@
 
 FinAlly (Finance Ally) is a Bloomberg-style trading terminal with an AI copilot: live prices, a simulated $10,000 portfolio, and a chat assistant that can analyze positions and place trades. It is built by coding agents as the capstone of an agentic AI coding course.
 
-## Status
+## Quick start
 
-🚧 In progress. The market data backend is complete; everything else is still to be built.
-
-| Component | Status |
-|---|---|
-| Market data (simulator, Massive client, price cache, SSE router) | ✅ Done |
-| FastAPI app, database, portfolio and watchlist API | Planned |
-| AI chat (LiteLLM → OpenRouter/Cerebras) | Planned |
-| Next.js frontend | Planned |
-| Docker, start/stop scripts, E2E tests | Planned |
-
-## Try it
-
-Requires [uv](https://docs.astral.sh/uv/) and Python 3.12+.
+Requires [Docker](https://www.docker.com/).
 
 ```bash
-cd backend
-uv sync --extra dev
-uv run market_data_demo.py     # live simulated prices in the terminal
-uv run --extra dev pytest      # run the tests
+scripts/start_mac.sh            # macOS/Linux (add --build to rebuild the image)
+scripts/stop_mac.sh             # stop; your data is kept
 ```
 
-No API keys are needed for either command.
+On Windows: `scripts\start_windows.ps1` (`-Build` to rebuild) and `scripts\stop_windows.ps1`.
 
-## Planned architecture
+Then open http://localhost:8000. The first run copies `.env.example` to `.env`; add your OpenRouter key there for AI chat.
 
-One Docker container on port 8000: FastAPI serves the REST API, the SSE price stream, and a static Next.js frontend, with data stored in SQLite.
+## Environment variables (`.env`)
+
+| Variable | Purpose |
+|---|---|
+| `OPENROUTER_API_KEY` | AI chat via OpenRouter/Cerebras. Without it, chat returns an error; everything else works |
+| `MASSIVE_API_KEY` | Real market data from Massive (Polygon.io). **Paid plan required** (the free tier lacks the snapshot endpoint). Empty = built-in simulator |
+| `LLM_MOCK` | `true` for deterministic mock chat replies (testing) |
+
+## Reset
+
+Data lives in the Docker volume `finally-data`. To start over with $10,000:
+
+```bash
+scripts/stop_mac.sh && docker volume rm finally-data
+```
+
+## Development
+
+Requires [uv](https://docs.astral.sh/uv/) and Node.js 26.
+
+```bash
+cd backend && uv sync --extra dev
+uv run --env-file ../.env uvicorn app.main:app --port 8000    # API on :8000
+uv run --extra dev pytest                                     # backend tests
+
+cd frontend && npm ci && npm run dev                          # UI on :3000, proxies /api to :8000
+```
 
 ## Project structure
 
 ```
-backend/     FastAPI uv project (market data in app/market/)
+backend/     FastAPI uv project (API, SSE, market data, SQLite, LLM)
+frontend/    Next.js static export
+scripts/     Docker start/stop scripts
+test/        Playwright E2E tests
 planning/    Specification and agent docs
 ```
 
-## Documentation
-
-- [planning/PLAN.md](planning/PLAN.md): full specification
-- [planning/MARKET_DATA_SUMMARY.md](planning/MARKET_DATA_SUMMARY.md): market data design
-- [backend/CLAUDE.md](backend/CLAUDE.md): backend developer guide
+See [planning/PLAN.md](planning/PLAN.md) and [planning/CONTRACTS.md](planning/CONTRACTS.md) for the full specification.
 
 ## License
 

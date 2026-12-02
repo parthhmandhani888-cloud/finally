@@ -52,12 +52,11 @@ class TestGBMSimulator:
         sim = GBMSimulator(tickers=["AAPL"])
         sim.remove_ticker("NOPE")  # Should not raise
 
-    def test_unknown_ticker_gets_random_seed_price(self):
-        """Test that unknown tickers get random seed prices."""
-        sim = GBMSimulator(tickers=["ZZZZ"])
-        price = sim.get_price("ZZZZ")
-        assert price is not None
+    def test_unknown_ticker_gets_deterministic_seed_price(self):
+        """Unknown tickers get the same $50-$300 seed price every time."""
+        price = GBMSimulator(tickers=["ZZZZ"]).get_price("ZZZZ")
         assert 50.0 <= price <= 300.0
+        assert GBMSimulator(tickers=["ZZZZ"]).get_price("ZZZZ") == price
 
     def test_empty_step(self):
         """Test stepping with no tickers."""
